@@ -131,6 +131,61 @@ def build_hotkey_combo(
     return "+".join([*parts, main_key])
 
 
+def bind_hotkey_capture(entry: tk.Widget, var: tk.StringVar) -> None:
+    """Entry にホットキー記録(キー押下で Ctrl+Shift+F 形式を ar へ設定)を取り付ける。"""
+
+    def _on_key_press(event: tk.Event) -> str | None:
+        keysym = event.keysym
+        state = event.state if isinstance(event.state, int) else 0
+        if keysym.lower() in _MODIFIER_KEYSYMS:
+            # 修飾キーだけの間は途中経過(例: "Alt+")を表示する
+            preview = build_modifier_preview(keysym, state, pressed=True)
+            if preview:
+                var.set(preview)
+            return "break"
+
+        if keysym.lower() in ("backspace", "delete"):
+            committed[0] = ""
+            var.set("")
+            return "break"
+
+        combo_str = build_hotkey_combo(keysym, event.char or "", state)
+        if combo_str:
+            committed[0] = combo_str
+            var.set(combo_str)
+        else:
+            var.set(committed[0])
+        return "break"
+
+    def _on_key_release(event: tk.Event) -> str | None:
+        keysym = event.keysym
+        if keysym.lower() not in _MODIFIER_KEYSYMS:
+            return None
+        state = event.state if isinstance(event.state, int) else 0
+        preview = build_modifier_preview(keysym, state, pressed=False)
+        # 修飾キーが残っていれば途中経過、全て離したら確定済みの値へ戻す
+        var.set(preview or committed[0])
+        return "break"
+
+    committed = [var.get()]
+    entry.bind("<KeyPress>", _on_key_press)
+    entry.bind("<KeyRelease>", _on_key_release)
+
+    def _on_focus_in(_e: tk.Event) -> None:
+        # 「既定値に戻す」等で外部から変更された値を確定値として取り込む
+        if not var.get().endswith("+"):
+            committed[0] = var.get()
+
+    def _on_focus_out(_e: tk.Event) -> None:
+        if var.get().endswith("+"):
+            var.set(committed[0])
+
+    entry.bind("<FocusIn>", _on_focus_in)
+    entry.bind("<FocusOut>", _on_focus_out)
+    # readonly でもクリックでフォーカスを得て、キー入力を受けられるようにする
+    entry.bind("<Button-1>", lambda _e: entry.focus_set())
+
+
 class SettingsWindow(tk.Toplevel):
     """スキーマ駆動の汎用設定ウィンドウ。
 
@@ -503,56 +558,7 @@ class SettingsWindow(tk.Toplevel):
             pady=config.BUTTON_PADDING_Y,
         )
 
-        def _on_key_press(event: tk.Event) -> str | None:
-            keysym = event.keysym
-            state = event.state if isinstance(event.state, int) else 0
-            if keysym.lower() in _MODIFIER_KEYSYMS:
-                # 修飾キーだけの間は途中経過(例: "Alt+")を表示する
-                preview = build_modifier_preview(keysym, state, pressed=True)
-                if preview:
-                    var.set(preview)
-                return "break"
-
-            if keysym.lower() in ("backspace", "delete"):
-                committed[0] = ""
-                var.set("")
-                return "break"
-
-            combo_str = build_hotkey_combo(keysym, event.char or "", state)
-            if combo_str:
-                committed[0] = combo_str
-                var.set(combo_str)
-            else:
-                var.set(committed[0])
-            return "break"
-
-        def _on_key_release(event: tk.Event) -> str | None:
-            keysym = event.keysym
-            if keysym.lower() not in _MODIFIER_KEYSYMS:
-                return None
-            state = event.state if isinstance(event.state, int) else 0
-            preview = build_modifier_preview(keysym, state, pressed=False)
-            # 修飾キーが残っていれば途中経過、全て離したら確定済みの値へ戻す
-            var.set(preview or committed[0])
-            return "break"
-
-        committed = [var.get()]
-        entry.bind("<KeyPress>", _on_key_press)
-        entry.bind("<KeyRelease>", _on_key_release)
-
-        def _on_focus_in(_e: tk.Event) -> None:
-            # 「既定値に戻す」等で外部から変更された値を確定値として取り込む
-            if not var.get().endswith("+"):
-                committed[0] = var.get()
-
-        def _on_focus_out(_e: tk.Event) -> None:
-            if var.get().endswith("+"):
-                var.set(committed[0])
-
-        entry.bind("<FocusIn>", _on_focus_in)
-        entry.bind("<FocusOut>", _on_focus_out)
-        # readonly でもクリックでフォーカスを得て、キー入力を受けられるようにする
-        entry.bind("<Button-1>", lambda _e: entry.focus_set())
+        bind_hotkey_capture(entry, var)
         return row + 1
 
     def _render_listbox_edit(self, parent: tk.Widget, f: SettingField) -> None:

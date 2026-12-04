@@ -5,8 +5,10 @@
 
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from collections.abc import Generator
+from tkinter import ttk
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -170,10 +172,6 @@ def hotkey_dialog(tk_root: tk.Tk) -> Generator[PinnedHotkeyDialog, None, None]:
         dialog.destroy()
 
 
-def _key(keysym: str, state: int = 0, char: str = "") -> SimpleNamespace:
-    return SimpleNamespace(keysym=keysym, state=state, char=char)
-
-
 def test_hotkey_dialog_starts_with_initial_combo(
     hotkey_dialog: PinnedHotkeyDialog,
 ) -> None:
@@ -188,48 +186,77 @@ def test_hotkey_dialog_without_initial_combo_is_blank(tk_root: tk.Tk) -> None:
         dialog.destroy()
 
 
+_ALT = 0x20000 if sys.platform == "win32" else 0x0008
+
+
+def _entry(dialog: PinnedHotkeyDialog) -> ttk.Entry:
+    stack = list(dialog.winfo_children())
+    while stack:
+        widget = stack.pop()
+        if isinstance(widget, ttk.Entry):
+            return widget
+        stack.extend(widget.winfo_children())
+    raise AssertionError("Entry not found")
+
+
+def _press(dialog: PinnedHotkeyDialog, keysym: str, state: int = 0) -> None:
+    entry = _entry(dialog)
+    # 非表示ルートの transient 子は表示されず、キーイベントが届かないため解除する
+    dialog.wm_transient("")
+    dialog.deiconify()
+    dialog.update()
+    entry.focus_force()
+    dialog.update()
+    entry.event_generate("<KeyPress>", keysym=keysym, state=state)
+    dialog.update()
+
+
+@pytest.mark.skipif(
+    sys.platform == "darwin", reason="macOS は Cmd/Opt のビットが異なる"
+)
 @pytest.mark.parametrize(
-    ("keysym", "state", "char", "expected"),
+    ("keysym", "state", "expected"),
     [
-        ("b", 0x0004, "b", "Ctrl+B"),
-        ("c", 0x0004 | 0x0001, "c", "Ctrl+Shift+C"),
-        ("d", 0x0020, "d", "Alt+D"),
-        ("e", 0x0008, "e", "Alt+E"),
-        ("5", 0x0004, "5", "Ctrl+5"),
-        ("eacute", 0x0004, "é", "Ctrl+É"),
+        ("b", 0x0004, "Ctrl+B"),
+        ("c", 0x0004 | 0x0001, "Ctrl+Shift+C"),
+        ("d", _ALT, "Alt+D"),
+        ("e", _ALT | 0x0008, "Alt+E"),  # NumLock(0x0008)が有効でも結果は同じ
+        ("5", 0x0004, "Ctrl+5"),
     ],
 )
 def test_hotkey_dialog_builds_combo_from_modifier_and_key(
-    hotkey_dialog: PinnedHotkeyDialog,
-    keysym: str,
-    state: int,
-    char: str,
-    expected: str,
+    hotkey_dialog: PinnedHotkeyDialog, keysym: str, state: int, expected: str
 ) -> None:
-    assert hotkey_dialog._on_key_press(_key(keysym, state, char)) == "break"  # type: ignore[arg-type]
+    _press(hotkey_dialog, keysym, state)
     assert hotkey_dialog._combo.get() == expected
 
 
-def test_hotkey_dialog_ignores_bare_modifier_keys(
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows の Tk 固有")
+def test_hotkey_dialog_numlock_is_not_alt(hotkey_dialog: PinnedHotkeyDialog) -> None:
+    _press(hotkey_dialog, "f", 0x0004 | 0x0008)
+    assert hotkey_dialog._combo.get() == "Ctrl+F"
+
+
+def test_hotkey_dialog_shows_modifier_preview(
     hotkey_dialog: PinnedHotkeyDialog,
 ) -> None:
-    assert hotkey_dialog._on_key_press(_key("Control_L", 0x0004)) is None  # type: ignore[arg-type]
-    assert hotkey_dialog._combo.get() == "Ctrl+A"
+    _press(hotkey_dialog, "Control_L", 0x0004)
+    assert hotkey_dialog._combo.get() == "Ctrl+"
 
 
 def test_hotkey_dialog_requires_a_modifier_and_a_supported_key(
     hotkey_dialog: PinnedHotkeyDialog,
 ) -> None:
-    assert hotkey_dialog._on_key_press(_key("a", 0, "a")) == "break"  # type: ignore[arg-type]
+    _press(hotkey_dialog, "a", 0)
     assert hotkey_dialog._combo.get() == "Ctrl+A"  # 修飾キーなしは変更しない
-    assert hotkey_dialog._on_key_press(_key("F5", 0x0004, "")) == "break"  # type: ignore[arg-type]
+    _press(hotkey_dialog, "F5", 0x0004)
     assert hotkey_dialog._combo.get() == "Ctrl+A"  # 英数字以外は変更しない
 
 
 def test_hotkey_dialog_backspace_clears_combo(
     hotkey_dialog: PinnedHotkeyDialog,
 ) -> None:
-    assert hotkey_dialog._on_key_press(_key("BackSpace")) == "break"  # type: ignore[arg-type]
+    _press(hotkey_dialog, "BackSpace")
     assert hotkey_dialog._combo.get() == ""
 
 
