@@ -45,6 +45,65 @@ _MODIFIER_KEYSYMS = frozenset(
 )
 
 
+_MODIFIER_KEYSYM_TO_NAME = {
+    "control_l": "Ctrl",
+    "control_r": "Ctrl",
+    "shift_l": "Shift",
+    "shift_r": "Shift",
+    "alt_l": "Alt",
+    "alt_r": "Alt",
+    "meta_l": "Alt",
+    "meta_r": "Alt",
+    "super_l": "Win",
+    "super_r": "Win",
+    "win_l": "Win",
+    "win_r": "Win",
+}
+
+
+def _modifier_names(state: int, platform: str | None = None) -> list[str]:
+    """`state` のビットから押下中の修飾キー名を返す。Alt/Cmd のビットは OS で異なる。"""
+    import sys
+
+    plat = platform if platform is not None else sys.platform
+    names: list[str] = []
+    if state & 0x0004:
+        names.append("Ctrl")
+    if state & 0x0001:
+        names.append("Shift")
+    if plat == "win32":
+        if state & 0x20000:
+            names.append("Alt")
+    elif plat == "darwin":
+        if state & 0x0008:
+            names.append("Cmd")
+        if state & 0x0010:
+            names.append("Opt")
+    elif state & 0x0008:
+        names.append("Alt")
+    return names
+
+
+def build_modifier_preview(
+    keysym: str, state: int, pressed: bool, platform: str | None = None
+) -> str:
+    """修飾キーの押下/解放時に欄へ表示する途中経過(例: `Alt+`)を返す。
+
+    修飾キーのイベントでは `state` に当該キー自身が含まれないため、
+    押下時は加え、解放時は除いて重複なく並べる。何も押されていなければ空文字。
+    """
+    name = _MODIFIER_KEYSYM_TO_NAME.get(keysym.lower())
+    names = _modifier_names(state, platform)
+    if name is not None:
+        if pressed and name not in names:
+            names.append(name)
+        elif not pressed and name in names:
+            names.remove(name)
+    order = {"Ctrl": 0, "Shift": 1, "Alt": 2, "Win": 3, "Cmd": 3, "Opt": 4}
+    names.sort(key=lambda n: order.get(n, 9))
+    return "".join(f"{n}+" for n in names)
+
+
 def build_hotkey_combo(
     keysym: str, char: str, state: int, platform: str | None = None
 ) -> str | None:
@@ -54,28 +113,11 @@ def build_hotkey_combo(
     `state` の Alt/Cmd ビットは OS ごとに異なる。Windows では 0x0008 が
     NumLock のため、Alt とは判定しない。
     """
-    import sys
-
-    plat = platform if platform is not None else sys.platform
     keysym_l = keysym.lower()
     if keysym_l in _MODIFIER_KEYSYMS:
         return None
 
-    parts: list[str] = []
-    if state & 0x0004:
-        parts.append("Ctrl")
-    if state & 0x0001:
-        parts.append("Shift")
-    if plat == "win32":
-        if state & 0x20000:
-            parts.append("Alt")
-    elif plat == "darwin":
-        if state & 0x0008:
-            parts.append("Cmd")
-        if state & 0x0010:
-            parts.append("Opt")
-    elif state & 0x0008:
-        parts.append("Alt")
+    parts = _modifier_names(state, platform)
 
     if len(keysym) == 1 and keysym.isalnum():
         main_key = keysym.upper()
@@ -463,20 +505,52 @@ class SettingsWindow(tk.Toplevel):
 
         def _on_key_press(event: tk.Event) -> str | None:
             keysym = event.keysym
+            state = event.state if isinstance(event.state, int) else 0
             if keysym.lower() in _MODIFIER_KEYSYMS:
-                return None
+                # 修飾キーだけの間は途中経過(例: "Alt+")を表示する
+                preview = build_modifier_preview(keysym, state, pressed=True)
+                if preview:
+                    var.set(preview)
+                return "break"
 
             if keysym.lower() in ("backspace", "delete"):
+                committed[0] = ""
                 var.set("")
                 return "break"
 
-            state = event.state if isinstance(event.state, int) else 0
             combo_str = build_hotkey_combo(keysym, event.char or "", state)
             if combo_str:
+                committed[0] = combo_str
                 var.set(combo_str)
+            else:
+                var.set(committed[0])
             return "break"
 
+        def _on_key_release(event: tk.Event) -> str | None:
+            keysym = event.keysym
+            if keysym.lower() not in _MODIFIER_KEYSYMS:
+                return None
+            state = event.state if isinstance(event.state, int) else 0
+            preview = build_modifier_preview(keysym, state, pressed=False)
+            # 修飾キーが残っていれば途中経過、全て離したら確定済みの値へ戻す
+            var.set(preview or committed[0])
+            return "break"
+
+        committed = [var.get()]
         entry.bind("<KeyPress>", _on_key_press)
+        entry.bind("<KeyRelease>", _on_key_release)
+
+        def _on_focus_in(_e: tk.Event) -> None:
+            # 「既定値に戻す」等で外部から変更された値を確定値として取り込む
+            if not var.get().endswith("+"):
+                committed[0] = var.get()
+
+        def _on_focus_out(_e: tk.Event) -> None:
+            if var.get().endswith("+"):
+                var.set(committed[0])
+
+        entry.bind("<FocusIn>", _on_focus_in)
+        entry.bind("<FocusOut>", _on_focus_out)
         # readonly でもクリックでフォーカスを得て、キー入力を受けられるようにする
         entry.bind("<Button-1>", lambda _e: entry.focus_set())
         return row + 1

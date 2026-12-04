@@ -1,6 +1,9 @@
 import pytest
 
-from reusable_gui.windows.settings_window import build_hotkey_combo
+from reusable_gui.windows.settings_window import (
+    build_hotkey_combo,
+    build_modifier_preview,
+)
 from src.core.hotkey.global_hotkey_listener import parse_hotkey_string
 
 CTRL = 0x0004
@@ -30,6 +33,21 @@ def test_build_hotkey_combo(keysym, char, state, platform, expected) -> None:
 )
 def test_build_hotkey_combo_ignored(keysym, state) -> None:
     assert build_hotkey_combo(keysym, "", state, "win32") is None
+
+
+@pytest.mark.parametrize(
+    ("keysym", "state", "pressed", "expected"),
+    [
+        ("Alt_L", 0x0, True, "Alt+"),
+        ("Control_L", 0x0, True, "Ctrl+"),
+        ("Alt_L", 0x4, True, "Ctrl+Alt+"),
+        ("Shift_L", 0x4, True, "Ctrl+Shift+"),
+        ("Alt_L", WIN_ALT | CTRL, False, "Ctrl+"),
+        ("Alt_L", WIN_ALT, False, ""),
+    ],
+)
+def test_build_modifier_preview(keysym, state, pressed, expected) -> None:
+    assert build_modifier_preview(keysym, state, pressed, "win32") == expected
 
 
 def test_windows_result_is_parsable() -> None:
