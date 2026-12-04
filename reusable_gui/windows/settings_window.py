@@ -27,6 +27,67 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_MODIFIER_KEYSYMS = frozenset(
+    {
+        "control_l",
+        "control_r",
+        "shift_l",
+        "shift_r",
+        "alt_l",
+        "alt_r",
+        "super_l",
+        "super_r",
+        "win_l",
+        "win_r",
+        "meta_l",
+        "meta_r",
+    }
+)
+
+
+def build_hotkey_combo(
+    keysym: str, char: str, state: int, platform: str | None = None
+) -> str | None:
+    """Tk のキーイベント情報から `Ctrl+Shift+F` 形式の文字列を作る。
+
+    修飾キー単独、修飾キーなし、英数字以外の主キーの場合は None を返す。
+    `state` の Alt/Cmd ビットは OS ごとに異なる。Windows では 0x0008 が
+    NumLock のため、Alt とは判定しない。
+    """
+    import sys
+
+    plat = platform if platform is not None else sys.platform
+    keysym_l = keysym.lower()
+    if keysym_l in _MODIFIER_KEYSYMS:
+        return None
+
+    parts: list[str] = []
+    if state & 0x0004:
+        parts.append("Ctrl")
+    if state & 0x0001:
+        parts.append("Shift")
+    if plat == "win32":
+        if state & 0x20000:
+            parts.append("Alt")
+    elif plat == "darwin":
+        if state & 0x0008:
+            parts.append("Cmd")
+        if state & 0x0010:
+            parts.append("Opt")
+    elif state & 0x0008:
+        parts.append("Alt")
+
+    if len(keysym) == 1 and keysym.isalnum():
+        main_key = keysym.upper()
+    elif len(char) == 1 and char.isalnum():
+        main_key = char.upper()
+    else:
+        return None
+
+    if not parts:
+        return None
+    return "+".join([*parts, main_key])
+
 
 class SettingsWindow(tk.Toplevel):
     """スキーマ駆動の汎用設定ウィンドウ。
@@ -401,53 +462,23 @@ class SettingsWindow(tk.Toplevel):
         )
 
         def _on_key_press(event: tk.Event) -> str | None:
-            keysym = event.keysym.lower()
-            if keysym in (
-                "control_l",
-                "control_r",
-                "shift_l",
-                "shift_r",
-                "alt_l",
-                "alt_r",
-                "super_l",
-                "super_r",
-                "win_l",
-                "win_r",
-            ):
+            keysym = event.keysym
+            if keysym.lower() in _MODIFIER_KEYSYMS:
                 return None
 
-            if keysym in ("backspace", "delete"):
+            if keysym.lower() in ("backspace", "delete"):
                 var.set("")
                 return "break"
 
-            parts = []
             state = event.state if isinstance(event.state, int) else 0
-            if (state & 0x0004) or "control" in keysym:
-                parts.append("Ctrl")
-            if (state & 0x0001) or "shift" in keysym:
-                parts.append("Shift")
-            if (state & 0x0020) or (state & 0x0008) or "alt" in keysym:
-                parts.append("Alt")
-
-            char = event.char
-            if keysym.isalnum() and len(keysym) == 1:
-                main_key = keysym.upper()
-            elif char and char.isalnum() and len(char) == 1:
-                main_key = char.upper()
-            elif len(keysym) == 1 and keysym.isprintable():
-                main_key = keysym.upper()
-            else:
-                return "break"
-
-            if not parts:
-                return "break"
-
-            parts.append(main_key)
-            combo_str = "+".join(parts)
-            var.set(combo_str)
+            combo_str = build_hotkey_combo(keysym, event.char or "", state)
+            if combo_str:
+                var.set(combo_str)
             return "break"
 
         entry.bind("<KeyPress>", _on_key_press)
+        # readonly でもクリックでフォーカスを得て、キー入力を受けられるようにする
+        entry.bind("<Button-1>", lambda _e: entry.focus_set())
         return row + 1
 
     def _render_listbox_edit(self, parent: tk.Widget, f: SettingField) -> None:
