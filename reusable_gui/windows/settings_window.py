@@ -548,7 +548,7 @@ class SettingsWindow(tk.Toplevel):
         )
         self._translatable_widgets.append((lbl, "label_with_colon", f.label))
 
-        var = self._vars[f.key]
+        var = cast(tk.StringVar, self._vars[f.key])
         entry = ttk.Entry(parent, textvariable=var, width=f.width, state="readonly")
         entry.grid(
             row=row,
