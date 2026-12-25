@@ -247,6 +247,35 @@ class TestWindowsStartupController:
 
         assert Path(controller.python_executable).exists()
 
+    def test_fallback_pythonw_preserves_case_and_only_replaces_filename(
+        self, tmp_path: Path
+    ) -> None:
+        from src.core.platform.windows.startup import _fallback_pythonw_executable
+
+        # 親ディレクトリ名に大文字小文字と "python.exe" を含める
+        exe_dir = tmp_path / "MyPython.exeDir" / "Scripts"
+        exe_dir.mkdir(parents=True)
+        python_exe = exe_dir / "python.exe"
+        pythonw_exe = exe_dir / "pythonw.exe"
+        python_exe.touch()
+        pythonw_exe.touch()
+
+        with patch("sys.executable", str(python_exe)):
+            assert _fallback_pythonw_executable() == str(pythonw_exe)
+
+    def test_fallback_pythonw_returns_sys_executable_when_missing(
+        self, tmp_path: Path
+    ) -> None:
+        from src.core.platform.windows.startup import _fallback_pythonw_executable
+
+        exe_dir = tmp_path / "NoPythonW" / "Scripts"
+        exe_dir.mkdir(parents=True)
+        python_exe = exe_dir / "python.exe"
+        python_exe.touch()
+
+        with patch("sys.executable", str(python_exe)):
+            assert _fallback_pythonw_executable() == str(python_exe)
+
 
 class TestLinuxStartupController:
     def test_implements_protocol(self, tmp_path: Path) -> None:
