@@ -40,12 +40,12 @@ def _resolve_main_script_path() -> Path:
 
 def _fallback_pythonw_executable() -> str:
     """現在の Python と同じ場所の pythonw.exe（コンソールが出ない）を返す。無ければ現在の Python。"""
-    exe = sys.executable
-    if "python.exe" in exe.lower():
-        pythonw = exe.lower().replace("python.exe", "pythonw.exe")
-        if os.path.exists(pythonw):
-            return pythonw
-    return exe
+    exe_path = Path(sys.executable)
+    if exe_path.name.lower() == "python.exe":
+        pythonw = exe_path.with_name("pythonw.exe")
+        if pythonw.exists():
+            return str(pythonw)
+    return sys.executable
 
 
 def _startup_folder() -> Path | None:
